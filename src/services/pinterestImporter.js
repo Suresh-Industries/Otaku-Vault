@@ -139,18 +139,16 @@ export function parsePinterestRssXml(xmlText, boardLabel = 'Pinterest Board') {
 export async function importPinterestBoard(boardUrlOrPath) {
   const rssPath = normalizePinterestRssPath(boardUrlOrPath);
   const remoteUrl = `https://www.pinterest.com${rssPath}`;
+  const fetchUrl = `/proxy/pinterest${rssPath}`;
 
-  let fetchUrl = remoteUrl;
-  if (import.meta.env.DEV) {
-    fetchUrl = `/proxy/pinterest${rssPath}`;
-  } else if (import.meta.env.VITE_CORS_PROXY) {
+  let res = await fetch(fetchUrl, { signal: AbortSignal.timeout(9000) });
+  if (!res.ok && import.meta.env.VITE_CORS_PROXY) {
     const p = import.meta.env.VITE_CORS_PROXY;
-    fetchUrl = p.includes('{url}')
+    const fallbackUrl = p.includes('{url}')
       ? p.replace('{url}', encodeURIComponent(remoteUrl))
       : `${p}${encodeURIComponent(remoteUrl)}`;
+    res = await fetch(fallbackUrl, { signal: AbortSignal.timeout(9000) });
   }
-
-  const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(9000) });
   if (!res.ok) {
     throw new Error(`Pinterest returned HTTP ${res.status} for ${rssPath}`);
   }

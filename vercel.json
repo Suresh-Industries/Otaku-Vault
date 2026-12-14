@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/proxy/pinterest/(.*)",
+      "destination": "https://www.pinterest.com/$1"
+    },
+    {
+      "source": "/proxy/bing-images/(.*)",
+      "destination": "https://www.bing.com/$1"
+    },
+    {
+      "source": "/proxy/wallhaven/(.*)",
+      "destination": "https://wallhaven.cc/api/v1/$1"
+    },
+    {
+      "source": "/proxy/sakuga/(.*)",
+      "destination": "https://www.sakugabooru.com/$1"
+    },
+    {
+      "source": "/proxy/safebooru/(.*)",
+      "destination": "https://safebooru.org/$1"
+    },
+    {
+      "source": "/((?!assets/|proxy/|favicon.ico).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

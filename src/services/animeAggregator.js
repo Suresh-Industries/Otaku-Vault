@@ -205,21 +205,22 @@ async function fetchJsonFast(url, options = {}, timeoutMs = 5500) {
   }
 }
 
-async function fetchProxiedJson(devProxyPath, remoteUrl, timeoutMs = 5500) {
-  if (import.meta.env.DEV) {
-    return fetchJsonFast(devProxyPath, {}, timeoutMs);
-  }
-  const customProxy = import.meta.env.VITE_CORS_PROXY;
-  if (customProxy) {
-    const proxied = customProxy.includes('{url}')
-      ? customProxy.replace('{url}', encodeURIComponent(remoteUrl))
-      : `${customProxy}${encodeURIComponent(remoteUrl)}`;
-    return fetchJsonFast(proxied, {}, timeoutMs);
-  }
+async function fetchProxiedJson(proxyPath, remoteUrl, timeoutMs = 5500) {
   try {
-    return await fetchJsonFast(remoteUrl, {}, timeoutMs);
+    return await fetchJsonFast(proxyPath, {}, timeoutMs);
   } catch {
-    return fetchJsonFast(DEFAULT_PUBLIC_RELAYS[0](remoteUrl), {}, timeoutMs);
+    const customProxy = import.meta.env.VITE_CORS_PROXY;
+    if (customProxy) {
+      const proxied = customProxy.includes('{url}')
+        ? customProxy.replace('{url}', encodeURIComponent(remoteUrl))
+        : `${customProxy}${encodeURIComponent(remoteUrl)}`;
+      return fetchJsonFast(proxied, {}, timeoutMs);
+    }
+    try {
+      return await fetchJsonFast(remoteUrl, {}, timeoutMs);
+    } catch {
+      return fetchJsonFast(DEFAULT_PUBLIC_RELAYS[0](remoteUrl), {}, timeoutMs);
+    }
   }
 }
 
@@ -297,9 +298,7 @@ async function fetchPinterestFeed(query, page) {
 
   for (const rssPath of rssPaths) {
     try {
-      const url = import.meta.env.DEV
-        ? `/proxy/pinterest${rssPath}`
-        : `https://www.pinterest.com${rssPath}`;
+      const url = `/proxy/pinterest${rssPath}`;
       const xml = await fetchTextFast(url, {}, 5000);
       const pins = parsePinterestRssXml(xml, query || 'Pinterest Anime');
       if (pins.length > 0) return pins;

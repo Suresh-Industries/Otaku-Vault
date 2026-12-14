@@ -75,9 +75,7 @@ function titleCase(str = '') {
 
 async function fetchBingSearchPage(queryStr, firstOffset = 1, limit = 10, themeMeta = {}) {
   const qs = `q=${encodeURIComponent(queryStr)}&form=HDRSC2&first=${firstOffset}&adlt=strict`;
-  const url = import.meta.env.DEV
-    ? `/proxy/bing-images/images/search?${qs}`
-    : `https://www.bing.com/images/search?${qs}`;
+  const url = `/proxy/bing-images/images/search?${qs}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6500);
