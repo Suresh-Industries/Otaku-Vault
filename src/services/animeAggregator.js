@@ -6,10 +6,60 @@
  */
 
 import { parsePinterestRssXml } from './pinterestImporter';
-import { fetchRotatingPinterestThemes } from './pinterestSearch';
+import { searchPinterestPins } from './pinterestSearch';
 import { CURATED_HERO_PINS } from '../data/curatedHeroPins';
 import { deduplicateAssets } from '../utils/deduplicateAssets';
 import { interleaveDiverseFeed } from '../utils/interleaveFeed';
+
+const RELEVANCE_SYNONYMS = {
+  frieren: ['frieren', 'sousou', 'beyond journey', 'fern', 'stark'],
+  'demon slayer': ['demon slayer', 'kimetsu', 'tanjiro', 'nezuko', 'hashira', 'zenitsu'],
+  'attack on titan': ['attack on titan', 'shingeki', 'eren', 'levi', 'mikasa'],
+  'your name': ['your name', 'kimi no na wa', 'mitsuha', 'taki'],
+  ghibli: ['ghibli', 'spirited away', 'chihiro', 'totoro', 'mononoke', 'howl', 'miyazaki', 'ponyo', 'kiki'],
+  cyberpunk: ['cyberpunk', 'edgerunners', 'lucy', 'david', 'rebecca', 'night city'],
+  'jujutsu kaisen': ['jujutsu kaisen', 'jjk', 'gojo', 'itadori', 'sukuna', 'megumi', 'shibuya'],
+  'violet evergarden': ['violet evergarden', 'kyoani'],
+};
+
+/**
+ * Strict client-side relevance check ensuring searched items actually match
+ * the user's query (or known anime series synonyms) when a query is active.
+ */
+export function matchesSearchRelevance(asset, query = '') {
+  const clean = (query || '').trim().toLowerCase();
+  if (!clean) return true;
+  if (!asset) return false;
+
+  const haystack = [
+    asset.title,
+    asset.series,
+    asset.character,
+    asset.studio,
+    asset.sourceUrl,
+    asset.fullUrl,
+    ...(asset.tags || []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  // Check full phrase or expanded series aliases
+  if (haystack.includes(clean)) return true;
+
+  for (const [key, aliases] of Object.entries(RELEVANCE_SYNONYMS)) {
+    if (clean.includes(key) || aliases.some((a) => clean.includes(a))) {
+      if (aliases.some((alias) => haystack.includes(alias))) {
+        return true;
+      }
+    }
+  }
+
+  // Fallback: all meaningful tokens (length >= 3) must appear
+  const tokens = clean.split(/\s+/).filter((t) => t.length >= 3);
+  if (tokens.length === 0) return haystack.includes(clean);
+  return tokens.every((tok) => haystack.includes(tok));
+}
 
 const BOORU_TAG_ALIASES = {
   demon_slayer: 'kimetsu_no_yaiba',
@@ -565,13 +615,13 @@ async function fetchSakugabooru(query, page) {
     return Array.isArray(rows) ? rows : [];
   };
 
-  let rows = await fetchPosts(sakugaTags);
-  let videoPosts = rows.filter((p) =>
+  const rows = await fetchPosts(sakugaTags);
+  const videoPosts = rows.filter((p) =>
     ['mp4', 'webm', 'gif'].includes((p.file_ext || '').toLowerCase())
   );
 
-  // Fallback to top-scored sakuga cuts if narrow query yielded fewer than 6 clips
-  if (tagPart && videoPosts.length < 6) {
+  // Only fall back to top-scored sakuga cuts when browsing (empty query), never pollute a specific search
+  if (!tagPart && videoPosts.length < 6) {
     const fallbackRows = await fetchPosts('order:score');
     const seen = new Set(videoPosts.map((p) => p.id));
     for (const p of fallbackRows) {
@@ -649,15 +699,15 @@ async function fetchNekosBest(query, page) {
         5000
       )
     );
+  } else {
+    // Only pull generic reaction loops on homepage explore (not during specific anime searches)
+    const catA = loopCats[(page - 1) % loopCats.length];
+    const catB = loopCats[page % loopCats.length];
+    requests.push(
+      fetchJsonFast(`https://nekos.best/api/v2/${catA}?amount=10`, {}, 5000),
+      fetchJsonFast(`https://nekos.best/api/v2/${catB}?amount=10`, {}, 5000)
+    );
   }
-
-  // Always fetch 2 looping reaction endpoints in parallel so Live Loops is richly populated
-  const catA = loopCats[(page - 1) % loopCats.length];
-  const catB = loopCats[page % loopCats.length];
-  requests.push(
-    fetchJsonFast(`https://nekos.best/api/v2/${catA}?amount=10`, {}, 5000),
-    fetchJsonFast(`https://nekos.best/api/v2/${catB}?amount=10`, {}, 5000)
-  );
 
   const settled = await Promise.allSettled(requests);
   const allRows = [];
@@ -710,11 +760,11 @@ async function fetchNekosBest(query, page) {
 }
 
 /**
- * 4A. Waifu.im API (CORS-Native) -> PNG Renders & Character Art
+ * 4A. Waifu.im API (CORS-Native) -> PNG Renders & Character Art (browse mode only)
  */
 async function fetchWaifuIm(query) {
-  const tag = query?.trim() ? 'waifu' : 'maid';
-  const url = `https://api.waifu.im/search?included_tags=${tag}&many=true&is_nsfw=false`;
+  if (query?.trim()) return [];
+  const url = `https://api.waifu.im/search?included_tags=maid&many=true&is_nsfw=false`;
   const json = await fetchJsonFast(url, {}, 5500);
   const rows = Array.isArray(json?.images) ? json.images : [];
 
@@ -973,7 +1023,7 @@ export async function searchAllSources(query = '', page = 1) {
 
   const fetchers = [
     { name: 'Pinterest RSS', fn: () => fetchPinterestFeed(query, page) },
-    { name: 'Pinterest Search', fn: () => fetchRotatingPinterestThemes(query, page) },
+    { name: 'Pinterest Search', fn: () => searchPinterestPins(query, page) },
     { name: 'Wallhaven', fn: () => fetchWallhaven(query, page) },
     { name: 'AniList', fn: () => fetchAniListAll(query, page) },
     { name: 'Sakugabooru', fn: () => fetchSakugabooru(query, page) },
@@ -991,8 +1041,11 @@ export async function searchAllSources(query = '', page = 1) {
   settled.forEach((result, i) => {
     const name = fetchers[i].name;
     if (result.status === 'fulfilled' && Array.isArray(result.value)) {
-      successfulArrays.push(result.value);
-      sourcesStatus.push({ name, ok: true, count: result.value.length });
+      const filteredList = query?.trim()
+        ? result.value.filter((it) => matchesSearchRelevance(it, query))
+        : result.value;
+      successfulArrays.push(filteredList);
+      sourcesStatus.push({ name, ok: true, count: filteredList.length });
     } else {
       const msg = result.reason?.message || 'Request failed';
       console.warn(`[OtakuVault] ${name} source failed:`, msg);
@@ -1007,8 +1060,11 @@ export async function searchAllSources(query = '', page = 1) {
   if (sakugaCount === 0) {
     try {
       const keyFrames = await fetchWallhavenSakugaKeyFrames(query, page);
-      if (keyFrames.length > 0) {
-        items = deduplicateAssets([...items, ...keyFrames]);
+      const relevantFrames = query?.trim()
+        ? keyFrames.filter((it) => matchesSearchRelevance(it, query))
+        : keyFrames;
+      if (relevantFrames.length > 0) {
+        items = deduplicateAssets([...items, ...relevantFrames]);
       }
     } catch {
       // Ignore if offline
@@ -1019,7 +1075,7 @@ export async function searchAllSources(query = '', page = 1) {
 
   if (items.length === 0 && page === 1) {
     console.warn(
-      '[OtakuVault] All external sources returned 0 results; loading curated fallback visuals.'
+      '[OtakuVault] All external sources returned 0 results; loading matching fallback visuals.'
     );
     items = getFallbackAssets(query);
   }

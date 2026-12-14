@@ -6,7 +6,11 @@ import {
   INITIAL_BOARDS,
 } from './data/vaultAssets';
 import { CURATED_HERO_PINS, VISUAL_SERIES_CHIPS } from './data/curatedHeroPins';
-import { searchAllSources } from './services/animeAggregator';
+import {
+  getFallbackAssets,
+  matchesSearchRelevance,
+  searchAllSources,
+} from './services/animeAggregator';
 import { matchesColorVibe } from './utils/colorMatcher';
 import { deduplicateAssets } from './utils/deduplicateAssets';
 import { interleaveDiverseFeed } from './utils/interleaveFeed';
@@ -158,8 +162,9 @@ export default function App() {
           const diverseLive = interleaveDiverseFeed(liveUnique);
           setAssets((prev) => [...prev, ...diverseLive]);
         } else {
+          const matchedItems = items.length > 0 ? items : getFallbackAssets(debouncedQuery);
           const uniqueSearch = deduplicateAssets(
-            items.length > 0 ? items : CURATED_HERO_PINS,
+            matchedItems,
             seenMediaKeysRef.current
           );
           setAssets(interleaveDiverseFeed(uniqueSearch));
@@ -170,8 +175,11 @@ export default function App() {
       .catch((err) => {
         if (reqId !== activeRequestIdRef.current) return;
         console.warn('[OtakuVault] Feed refresh failed:', err);
+        const fallbackList = isInitialHome
+          ? CURATED_HERO_PINS
+          : getFallbackAssets(debouncedQuery);
         const fallbackUnique = deduplicateAssets(
-          CURATED_HERO_PINS,
+          fallbackList,
           seenMediaKeysRef.current
         );
         setAssets(interleaveDiverseFeed(fallbackUnique));
@@ -264,6 +272,9 @@ export default function App() {
 
   const filteredAssets = useMemo(() => {
     const list = allLiveAssets.filter((asset) => {
+      if (debouncedQuery && !matchesSearchRelevance(asset, debouncedQuery)) {
+        return false;
+      }
       if (activeCategory !== 'All Vault' && asset.category !== activeCategory) {
         return false;
       }
@@ -298,6 +309,7 @@ export default function App() {
     });
   }, [
     allLiveAssets,
+    debouncedQuery,
     activeCategory,
     activeAspectRatio,
     activeColorFilter,
